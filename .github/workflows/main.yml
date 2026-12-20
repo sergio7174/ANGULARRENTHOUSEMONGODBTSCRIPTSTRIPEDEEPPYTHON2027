@@ -9,7 +9,8 @@
 #     compiles cleanly.
 #   - `agent-py` (Python 3.13 + mongo:7 service): installs FastAPI/LangGraph
 #     dependencies in `agent-py`, compiles `app`, verifies OpenAPI route
-#     registration (`app.main:app`), and runs `pytest` when tests exist.
+#     registration (`app.main:app`), and runs `pytest` with `PYTHONPATH=.`
+#     when tests exist.
 #   - `frontend-angular` (Node.js 20): auto-detects the Angular directory
 #     containing `angular.json`, installs via `npm ci`, builds a production
 #     bundle, and runs headless unit tests if a `test` script is defined.
@@ -118,6 +119,7 @@ jobs:
 
       - name: Verify FastAPI app and routes
         env:
+          PYTHONPATH: "."
           EXPRESS_API_URL: http://127.0.0.1:3001
           BACKEND_URL: http://127.0.0.1:3001
           AGENT_INTERNAL_API_KEY: ci-internal-key
@@ -127,12 +129,13 @@ jobs:
 
       - name: Run pytest (if tests exist)
         env:
+          PYTHONPATH: "."
           EXPRESS_API_URL: http://127.0.0.1:3001
           BACKEND_URL: http://127.0.0.1:3001
           AGENT_INTERNAL_API_KEY: ci-internal-key
         run: |
           if [ -d tests ] || ls test_*.py *_test.py 1>/dev/null 2>&1; then
-            pytest -q
+            python -m pytest -q
           else
             echo "No pytest files found; skipping test execution."
           fi
@@ -147,7 +150,7 @@ jobs:
       - name: Detect Angular project directory
         id: frontend_dir
         run: |
-          for dir in "." "frontend" "frontend-angular" "client" "web"; do
+          for dir in "." "renthouseappsignals" "frontend-angular" "client" "web"; do
             if [ -f "$dir/angular.json" ]; then
               echo "path=$dir" >> "$GITHUB_OUTPUT"
               echo "Using Angular directory: $dir"
