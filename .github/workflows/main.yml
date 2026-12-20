@@ -11,9 +11,10 @@
 #     compiles `app`, verifies FastAPI routes, and runs `pytest` with
 #     `PYTHONPATH=.`.
 #   - `frontend-angular` (Node.js 20): locates the Angular project directory,
-#     validates `@angular/*` / `@angular-devkit/build-angular` / `@angular/ssr`
-#     major alignment, checks for a `build` script, caches npm safely, builds
-#     the bundle, and uploads `dist/`.
+#     audits `@angular/core`, `@angular/cli`, `@angular-devkit/build-angular`,
+#     `@angular/ssr`, `@angular/cdk`, and `primeng` major-version alignment,
+#     checks for a `build` script, caches npm safely, builds the bundle, and
+#     uploads `dist/`.
 #   - `compose-validate`: runs `docker compose config -q` when `docker-compose.yml`
 #     is present.
 # ==============================================================================
@@ -197,17 +198,39 @@ jobs:
             const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
             const scripts = pkg.scripts || {};
             const major = (v) => (String(v || "").match(/\d+/) || [])[0];
-            const coreMajor = major(deps["@angular/core"]);
-            const cliMajor = major(deps["@angular/cli"]);
-            const builderMajor = major(deps["@angular-devkit/build-angular"]);
-            const ssrMajor = major(deps["@angular/ssr"]);
+
+            const versions = {
+              core: major(deps["@angular/core"]),
+              common: major(deps["@angular/common"]),
+              cli: major(deps["@angular/cli"]),
+              builder: major(deps["@angular-devkit/build-angular"]),
+              ssr: major(deps["@angular/ssr"]),
+              cdk: major(deps["@angular/cdk"]),
+              primeng: major(deps["primeng"])
+            };
+
             console.log("Scripts:", Object.keys(scripts).join(", "));
-            console.log("Angular majors:", { coreMajor, cliMajor, builderMajor, ssrMajor });
-            const mismatches = [coreMajor, cliMajor, builderMajor, ssrMajor].filter(Boolean);
-            if (new Set(mismatches).size > 1) {
-              console.error("Angular package major version mismatch detected.");
+            console.log("Angular & UI majors:", versions);
+
+            const angularMajors = [
+              versions.core,
+              versions.common,
+              versions.cli,
+              versions.builder,
+              versions.ssr,
+              versions.cdk
+            ].filter(Boolean);
+
+            if (new Set(angularMajors).size > 1) {
+              console.error("Angular package major version mismatch detected (including @angular/cdk or @angular/ssr).");
               process.exit(1);
             }
+
+            if (versions.primeng && versions.core && Number(versions.primeng) >= 18 && versions.primeng !== versions.core) {
+              console.error(`PrimeNG v${versions.primeng} is incompatible with @angular/core v${versions.core}. Align primeng and @angular/cdk to v${versions.core}.`);
+              process.exit(1);
+            }
+
             if (!scripts.build) {
               console.error("Missing scripts.build in package.json.");
               process.exit(1);
