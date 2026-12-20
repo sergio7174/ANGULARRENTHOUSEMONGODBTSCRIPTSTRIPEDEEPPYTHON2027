@@ -6,15 +6,15 @@
 #     cancels superseded runs on the same branch/ref via concurrency grouping.
 #   - `backend-express` (Node.js 22 + MongoDB 7.0 service): verifies `backend/`,
 #     caches and installs npm dependencies, compiles TypeScript (`npm run build`),
-#     checks `dist/server.js`, and runs tests if configured.
+#     verifies `dist/server.js` or `dist/index.js`, and skips npm's default
+#     "no test specified" placeholder script.
 #   - `agent-py` (Python 3.13 + MongoDB 7.0 service): installs dependencies,
 #     compiles `app`, verifies FastAPI routes, and runs `pytest` with
 #     `PYTHONPATH=.`.
 #   - `frontend-angular` (Node.js 20): locates the Angular project directory,
-#     audits `@angular/core`, `@angular/cli`, `@angular-devkit/build-angular`,
-#     `@angular/ssr`, `@angular/cdk`, and `primeng` major-version alignment,
-#     checks for a `build` script, caches npm safely, builds the bundle, and
-#     uploads `dist/`.
+#     audits `@angular/*` / `@angular/cdk` / `@angular/ssr` major alignment and
+#     `primeng` compatibility, checks for `scripts.build`, caches npm safely,
+#     builds the bundle, and uploads `dist/`.
 #   - `compose-validate`: runs `docker compose config -q` when `docker-compose.yml`
 #     is present.
 # ==============================================================================
@@ -127,10 +127,11 @@ jobs:
           JWT_SECRET: ci_test_jwt_secret_key_min_32_bytes_long!
           JWT_SECRETKEY: ci-jwt-secret
         run: |
-          if node -e "const p = require('./package.json'); process.exit(p.scripts && p.scripts.test ? 0 : 1)"; then
+          HAS_TEST=$(node -e "const p = require('./package.json'); const t = (p.scripts && p.scripts.test) || ''; process.exit(t && !t.includes('no test specified') ? 0 : 1);" && echo yes || echo no)
+          if [ "$HAS_TEST" = "yes" ]; then
             npm test -- --watch=false 2>/dev/null || npm test
           else
-            echo "No test script in backend/package.json; skipping."
+            echo "No real test script in backend/package.json; skipping."
           fi
 
   agent-py:
