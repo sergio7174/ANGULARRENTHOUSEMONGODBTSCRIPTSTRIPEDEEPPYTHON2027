@@ -1,12 +1,12 @@
 # ==============================================================================
-# GitHub Actions CI Workflow: Angular RentHouse, ASP.NET Core 9 & FastAPI Agent
+# GitHub Actions CI Workflow: Angular RentHouse, Express/TS Backend & FastAPI Agent
 #
 # Summary:
 #   - Triggers on pushes and pull requests targeting `main` or `develop`, and
 #     cancels superseded runs on the same branch/ref via concurrency grouping.
-#   - `backend-dotnet9` (MongoDB 7.0 service): caches and restores NuGet
-#     packages, builds `backend-dotnet9` in Release mode, and runs `dotnet test`
-#     when test projects exist.
+#   - `backend-express` (Node.js 22 + MongoDB 7.0 service): verifies `backend/`,
+#     caches and installs npm dependencies, compiles TypeScript (`npm run build`),
+#     checks `dist/server.js`, and runs tests if configured.
 #   - `agent-py` (Python 3.13 + MongoDB 7.0 service): installs dependencies,
 #     compiles `app`, verifies FastAPI routes, and runs `pytest` with
 #     `PYTHONPATH=.`.
@@ -19,7 +19,7 @@
 #     is present.
 # ==============================================================================
 
-name: CI - RentHouse (Angular + ASP.NET Core 9 + FastAPI + MongoDB)
+name: CI - RentHouse (Angular + Express/TS + FastAPI + MongoDB)
 
 on:
   push:
@@ -32,15 +32,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DOTNET_VERSION: "9.0.x"
   NODE_VERSION: "20"
+  BACKEND_NODE_VERSION: "22"
   PYTHON_VERSION: "3.13"
-  BACKEND_DIR: "backend-dotnet9"
-  EnableProjectDataOnBuild: "false"
+  BACKEND_DIR: "backend"
 
 jobs:
-  backend-dotnet9:
-    name: Backend (ASP.NET Core 9 + MongoDB)
+  backend-express:
+    name: Backend (Express + TypeScript + MongoDB)
     runs-on: ubuntu-latest
 
     services:
@@ -58,51 +57,80 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify backend-dotnet9 directory exists
+      - name: Verify backend directory exists
         shell: bash
         run: |
-          if [ ! -d "backend-dotnet9" ]; then
-            echo "::error::Directory 'backend-dotnet9' not found in repository root."
+          if [ ! -d "backend" ]; then
+            echo "::error::Directory 'backend' not found in repository root."
             ls -la
             exit 1
           fi
 
-      - name: Setup .NET 9 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          node-version: ${{ env.BACKEND_NODE_VERSION }}
 
-      - name: Cache NuGet packages
+      - name: Cache backend npm dependencies
         uses: actions/cache@v4
         with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('backend-dotnet9/**/*.csproj', 'backend-dotnet9/**/*.sln') }}
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ env.BACKEND_NODE_VERSION }}-backend-${{ hashFiles('backend/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-nuget-
+            ${{ runner.os }}-node-${{ env.BACKEND_NODE_VERSION }}-backend-
 
-      - name: Restore NuGet packages
-        working-directory: backend-dotnet9
-        run: dotnet restore
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
-      - name: Build ASP.NET Core 9 API
-        working-directory: backend-dotnet9
-        run: dotnet build --configuration Release --no-restore
-
-      - name: Run .NET tests (if present)
-        working-directory: backend-dotnet9
+      - name: Build TypeScript backend
+        working-directory: backend
         env:
-          ASPNETCORE_ENVIRONMENT: Testing
-          ASPNETCORE_URLS: http://127.0.0.1:5000
+          NODE_ENV: production
+          PORT: "3001"
           MONGODB_URI: mongodb://127.0.0.1:27017/rentahouse_ci
-          DATABASE_URL: mongodb://127.0.0.1:27017/rentahouse_ci
+          MONGO_URI: mongodb://127.0.0.1:27017/rentahouse_ci
           DATABASENAME: rentahouse_ci
           JWT_SECRET: ci_test_jwt_secret_key_min_32_bytes_long!
+          JWT_SECRETKEY: ci-jwt-secret
           CLIENT_URL: http://localhost:4200
+          AGENT_INTERNAL_API_KEY: ci-internal-key
           STRIPE_SECRET_KEY: sk_test_ci_placeholder
           STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
+        run: npm run build
+
+      - name: Verify compiled entrypoint
+        working-directory: backend
         run: |
-          if ls ../*.sln *.csproj 2>/dev/null | grep -q .; then
-            dotnet test --configuration Release --no-build --filter "FullyQualifiedName!~Integration" || true
+          if [ -f dist/server.js ]; then
+            echo "Verified dist/server.js"
+          elif [ -f dist/index.js ]; then
+            echo "Verified dist/index.js"
+          else
+            echo "::error::Compiled entrypoint not found in backend/dist/"
+            ls -la dist 2>/dev/null || true
+            exit 1
+          fi
+
+      - name: Run backend tests (if configured)
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          MONGODB_URI: mongodb://127.0.0.1:27017/rentahouse_ci
+          MONGO_URI: mongodb://127.0.0.1:27017/rentahouse_ci
+          DATABASENAME: rentahouse_ci
+          JWT_SECRET: ci_test_jwt_secret_key_min_32_bytes_long!
+          JWT_SECRETKEY: ci-jwt-secret
+        run: |
+          if node -e "const p = require('./package.json'); process.exit(p.scripts && p.scripts.test ? 0 : 1)"; then
+            npm test -- --watch=false 2>/dev/null || npm test
+          else
+            echo "No test script in backend/package.json; skipping."
           fi
 
   agent-py:
@@ -160,7 +188,7 @@ jobs:
         working-directory: agent-py
         env:
           PYTHONPATH: "."
-          BACKEND_URL: http://127.0.0.1:5000
+          BACKEND_URL: http://127.0.0.1:3001
           MONGODB_URI: mongodb://127.0.0.1:27017/rentahouse_ci
           AGENT_INTERNAL_API_KEY: ci-internal-key
         run: |
@@ -171,7 +199,7 @@ jobs:
         working-directory: agent-py
         env:
           PYTHONPATH: "."
-          BACKEND_URL: http://127.0.0.1:5000
+          BACKEND_URL: http://127.0.0.1:3001
           MONGODB_URI: mongodb://127.0.0.1:27017/rentahouse_ci
           AGENT_INTERNAL_API_KEY: ci-internal-key
         run: |
@@ -291,7 +319,7 @@ jobs:
   compose-validate:
     name: Validate Docker Compose
     runs-on: ubuntu-latest
-    needs: [backend-dotnet9, agent-py, frontend-angular]
+    needs: [backend-express, agent-py, frontend-angular]
 
     steps:
       - name: Checkout repository
